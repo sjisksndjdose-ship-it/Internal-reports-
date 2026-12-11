@@ -1,250 +1,57 @@
-name: Build APK
+name: Build Android APK
 
 on:
-  push:
-    branches: [ main, master ]
   workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
 
 jobs:
   build:
-    # تثبيت الإصدار 22.04 لتجنب مشكلة libtinfo5 في 24.04
-    runs-on: ubuntu-22.04
-    timeout-minutes: 60
+    runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout Code
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
+          python-version: "3.11"
 
-      - name: Generate Application Files
+      - name: Cache Buildozer & Android SDK/NDK
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.buildozer
+            ~/.gradle
+          key: buildozer-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
+          restore-keys: |
+            buildozer-${{ runner.os }}-
+
+      - name: Install system dependencies for Buildozer
         run: |
-          # 1. إنشاء main.py
-          cat << 'EOF' > main.py
-          """
-          شد داخلي الاطياف — APK Version (Kivy + Telethon)
-          """
-          import asyncio
-          import threading
-          from kivy.app import App
-          from kivy.clock import Clock
-          from kivy.lang import Builder
-          from kivy.uix.screenmanager import ScreenManager, Screen
+          sudo apt-get update
+          sudo apt-get install -y \
+            git zip unzip openjdk-17-jdk autoconf libtool pkg-config \
+            zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 \
+            cmake libffi-dev libssl-dev automake libltdl-dev
 
-          from telethon import TelegramClient, functions, errors
-          from telethon.sessions import StringSession
-
-          Builder.load_string('''
-          <MainScreen>:
-              BoxLayout:
-                  orientation: 'vertical'
-                  padding: 15
-                  spacing: 10
-                  canvas.before:
-                      Color:
-                          rgba: 0.05, 0.02, 0.1, 1
-                      Rectangle:
-                          pos: self.pos
-                          size: self.size
-
-                  Label:
-                      text: "🕷️ شد داخلي الاطياف 🕷️"
-                      font_size: '22sp'
-                      bold: True
-                      size_hint_y: 0.08
-                      color: 0.8, 0.2, 1, 1
-
-                  Label:
-                      text: "المطور: @yokairos"
-                      font_size: '12sp'
-                      size_hint_y: 0.05
-                      color: 0.7, 0.7, 0.7, 1
-
-                  TextInput:
-                      id: api_id
-                      hint_text: "API ID"
-                      input_filter: 'int'
-                      multiline: False
-                      size_hint_y: 0.08
-
-                  TextInput:
-                      id: api_hash
-                      hint_text: "API Hash"
-                      multiline: False
-                      size_hint_y: 0.08
-
-                  TextInput:
-                      id: phone
-                      hint_text: "رقم الهاتف (+964...)"
-                      multiline: False
-                      size_hint_y: 0.08
-
-                  TextInput:
-                      id: otp
-                      hint_text: "كود التحقق (OTP) أو كلمة مرور 2FA"
-                      multiline: False
-                      size_hint_y: 0.08
-
-                  TextInput:
-                      id: links
-                      hint_text: "روابط الرسائل (رابط في كل سطر)"
-                      multiline: True
-                      size_hint_y: 0.25
-
-                  Button:
-                      text: "بدء الإرسال"
-                      size_hint_y: 0.1
-                      background_color: 0.5, 0.1, 0.7, 1
-                      on_release: root.start_report()
-
-                  Label:
-                      id: status
-                      text: "جاهز"
-                      size_hint_y: 0.12
-                      color: 1, 1, 1, 1
-          ''')
-
-
-          class MainScreen(Screen):
-              def log(self, msg):
-                  def update(dt):
-                      self.ids.status.text = str(msg)
-                  Clock.schedule_once(update)
-
-              def start_report(self):
-                  api_id_str = self.ids.api_id.text.strip()
-                  api_hash = self.ids.api_hash.text.strip()
-                  phone = self.ids.phone.text.strip()
-                  otp = self.ids.otp.text.strip()
-                  links_raw = self.ids.links.text.strip()
-
-                  if not (api_id_str.isdigit() and api_hash and phone and otp and links_raw):
-                      self.log("الرجاء تعبئة جميع الحقول!")
-                      return
-
-                  api_id = int(api_id_str)
-                  links = [line.strip() for line in links_raw.splitlines() if line.strip()]
-
-                  self.log("جاري الاتصال بـ تيليجرام...")
-                  threading.Thread(
-                      target=self._run_async,
-                      args=(api_id, api_hash, phone, otp, links),
-                      daemon=True
-                  ).start()
-
-              def _run_async(self, api_id, api_hash, phone, otp, links):
-                  loop = asyncio.new_event_loop()
-                  asyncio.set_event_loop(loop)
-                  try:
-                      loop.run_until_complete(self._login_and_report(api_id, api_hash, phone, otp, links))
-                  except Exception as e:
-                      self.log(f"خطأ: {e}")
-                  finally:
-                      loop.close()
-
-              async def _login_and_report(self, api_id, api_hash, phone, otp, links):
-                  client = TelegramClient(StringSession(), api_id, api_hash)
-                  await client.connect()
-
-                  if not await client.is_user_authorized():
-                      self.log("جاري تسجيل الدخول...")
-                      try:
-                          await client.sign_in(phone, otp)
-                      except errors.SessionPasswordNeededError:
-                          self.log("مطلوب 2FA...")
-                          await client.sign_in(password=otp)
-                      except Exception as e:
-                          self.log(f"فشل الدخول: {e}")
-                          return
-
-                  self.log("تم الدخول. جاري البلاغات...")
-
-                  for idx, link in enumerate(links):
-                      try:
-                          parts = link.split('/')
-                          if 't.me' in link:
-                              if '/c/' in link:
-                                  chat_id = int(f"-100{parts[-2]}")
-                                  msg_id = int(parts[-1])
-                              else:
-                                  chat_id = parts[-2]
-                                  msg_id = int(parts[-1])
-
-                              peer = await client.get_input_entity(chat_id)
-                              await client(functions.messages.ReportRequest(
-                                  peer=peer,
-                                  id=[msg_id],
-                                  option=b"",
-                                  message="مخالفة لشروط الاستخدام"
-                              ))
-                              self.log(f"✅ تم: {link} ({idx+1}/{len(links)})")
-                          else:
-                              self.log(f"⚠️ رابط غير صالح: {link}")
-                          
-                          await asyncio.sleep(2)
-                      except Exception as e:
-                          self.log(f"❌ فشل {link}: {e}")
-
-                  self.log("انتهت العملية!")
-                  await client.disconnect()
-
-
-          class TelegramReporterApp(App):
-              def build(self):
-                  sm = ScreenManager()
-                  sm.add_widget(MainScreen(name='main'))
-                  return sm
-
-
-          if __name__ == "__main__":
-              TelegramReporterApp().run()
-          EOF
-
-          # 2. إنشاء buildozer.spec
-          cat << 'EOF' > buildozer.spec
-          [app]
-          title = شد داخلي الاطياف
-          package.name = shaddakhili
-          package.domain = org.yokairos
-          source.dir = .
-          source.include_exts = py,png,jpg,kv,atlas
-          version = 1.0
-          requirements = python3,kivy,telethon,cryptg,requests,urllib3,chardet,idna
-          orientation = portrait
-          fullscreen = 0
-          icon.filename = %(source.dir)s/icon.png
-          android.permissions = INTERNET
-          android.api = 30
-          android.minapi = 21
-          android.ndk = 23b
-          android.sdk = 30
-          p4a.branch = master
-          EOF
-
-          # 3. إنشاء أيقونة مؤقتة إذا لم يتم رفع icon.png
-          if [ ! -f icon.png ]; then
-            pip install Pillow
-            python -c "from PIL import Image; img = Image.new('RGB', (512, 512), color='#800080'); img.save('icon.png')"
-          fi
-
-      - name: Install System Dependencies
+      - name: Install Buildozer and Cython
         run: |
-          sudo apt update
-          # تحديث الحزم لتتوافق مع Ubuntu 22.04
-          sudo apt install -y git zip unzip openjdk-17-jdk python3-pip autoconf libtool pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 cmake libffi-dev libssl-dev
-          pip3 install --user --upgrade buildozer cython==0.29.33 virtualenv
+          python -m pip install --upgrade pip wheel setuptools
+          pip install --upgrade buildozer cython==0.29.36
 
       - name: Build APK with Buildozer
+        env:
+          BUILDOUT_NO_WARN: "1"
         run: |
-          export PATH=$PATH:~/.local/bin
-          export ANDROID_HOME=$HOME/.buildozer/android/platform/android-sdk
-          buildozer -v android debug
+          yes | buildozer android debug
 
-      - name: Upload APK
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Shaddakhili-APK
+          name: modark-telethon-apk
           path: bin/*.apk
+          if-no-files-found: error

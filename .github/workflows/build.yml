@@ -26,7 +26,7 @@ jobs:
           path: |
             ~/.buildozer
             ~/.gradle
-          key: buildozer-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-${{ runner.os }}-main
           restore-keys: |
             buildozer-${{ runner.os }}-
 
@@ -43,8 +43,41 @@ jobs:
           python -m pip install --upgrade pip wheel setuptools
           pip install --upgrade buildozer cython==0.29.36
 
-      - name: Prepare Android SDK build-tools and accept licenses
+      - name: Generate buildozer.spec and build APK via workflow
+        env:
+          BUILDOUT_NO_WARN: "1"
+          ANDROID_ACCEPT_LICENSE: "yes"
         run: |
+          rm -f buildozer.spec
+          buildozer init
+
+          python3 - <<'EOF'
+          with open("buildozer.spec", "r", encoding="utf-8") as f:
+              spec = f.read()
+
+          replacements = {
+              "title = My Application": "title = Mo.dark Telethon",
+              "package.name = myapp": "package.name = modarktelethon",
+              "package.domain = org.test": "package.domain = org.modark",
+              "requirements = python3,kivy": "requirements = python3,kivy==2.3.0,telethon,cryptography,pyaes,rsa,idna,certifi,urllib3,charset-normalizer",
+              "#android.api = 27": "android.api = 33",
+              "#android.minapi = 21": "android.minapi = 21",
+              "#android.ndk = 23b": "android.ndk = 25b",
+              "#android.accept_sdk_license = False": "android.accept_sdk_license = True",
+              "#android.archs = arm64-v8a": "android.archs = arm64-v8a",
+              "android.permissions = INTERNET": "android.permissions = INTERNET,ACCESS_NETWORK_STATE,READ_EXTERNAL_STORAGE,WRITE_EXTERNAL_STORAGE",
+          }
+
+          for old, new in replacements.items():
+              if old in spec:
+                  spec = spec.replace(old, new)
+              else:
+                  spec += f"\n{new}\n"
+
+          with open("buildozer.spec", "w", encoding="utf-8") as f:
+              f.write(spec)
+          EOF
+
           mkdir -p ~/.buildozer/android/platform/android-sdk
           yes | buildozer android debug -- --help || true
           SDKMANAGER=$(find ~/.buildozer/android/platform/android-sdk -name "sdkmanager" 2>/dev/null | head -n 1)
@@ -53,11 +86,6 @@ jobs:
             yes | "$SDKMANAGER" --sdk_root="$HOME/.buildozer/android/platform/android-sdk" "platforms;android-33" "build-tools;33.0.2" || true
           fi
 
-      - name: Build APK with Buildozer
-        env:
-          BUILDOUT_NO_WARN: "1"
-          ANDROID_ACCEPT_LICENSE: "yes"
-        run: |
           buildozer android debug
 
       - name: Upload APK artifact

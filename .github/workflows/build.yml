@@ -5,92 +5,981 @@ on:
   push:
     branches:
       - main
-      - master
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - name: Setup JDK
+        uses: actions/setup-java@v4
         with:
-          python-version: "3.11"
+          distribution: temurin
+          java-version: '17'
 
-      - name: Cache Buildozer & Android SDK/NDK
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.buildozer
-            ~/.gradle
-          key: buildozer-${{ runner.os }}-main
-          restore-keys: |
-            buildozer-${{ runner.os }}-
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
 
-      - name: Install system dependencies for Buildozer
+      - name: Prepare Android Gradle project with Chaquopy and Python script
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            git zip unzip openjdk-17-jdk autoconf libtool pkg-config \
-            zlib1g-dev libncurses-dev libtinfo6 \
-            cmake libffi-dev libssl-dev automake libltdl-dev lld clang
+          rm -rf app gradlew gradlew.bat gradle settings.gradle build.gradle
+          gradle wrapper --gradle-version 8.5 --distribution-type bin
+          chmod +x gradlew
 
-      - name: Install Buildozer and Cython
-        run: |
-          python -m pip install --upgrade pip wheel setuptools
-          pip install --upgrade buildozer cython==0.29.36
+          mkdir -p app/src/main/java/org/modark/telethon
+          mkdir -p app/src/main/res/layout
+          mkdir -p app/src/main/res/values
 
-      - name: Generate buildozer.spec and build APK via workflow
-        env:
-          BUILDOUT_NO_WARN: "1"
-          ANDROID_ACCEPT_LICENSE: "yes"
-        run: |
-          rm -f buildozer.spec
-          buildozer init
-
-          python3 - <<'EOF'
-          with open("buildozer.spec", "r", encoding="utf-8") as f:
-              spec = f.read()
-
-          replacements = {
-              "title = My Application": "title = Mo.dark Telethon",
-              "package.name = myapp": "package.name = modarktelethon",
-              "package.domain = org.test": "package.domain = org.modark",
-              "requirements = python3,kivy": "requirements = python3,kivy==2.3.0,telethon,cryptography,pyaes,rsa,idna,certifi,urllib3,charset-normalizer",
-              "#android.api = 27": "android.api = 33",
-              "#android.minapi = 21": "android.minapi = 21",
-              "#android.ndk = 23b": "android.ndk = 25b",
-              "#android.accept_sdk_license = False": "android.accept_sdk_license = True",
-              "#android.archs = arm64-v8a": "android.archs = arm64-v8a",
-              "android.permissions = INTERNET": "android.permissions = INTERNET,ACCESS_NETWORK_STATE,READ_EXTERNAL_STORAGE,WRITE_EXTERNAL_STORAGE",
+          cat <<'EOF' > settings.gradle
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+                  maven { url "https://chaquo.com/maven" }
+              }
           }
-
-          for old, new in replacements.items():
-              if old in spec:
-                  spec = spec.replace(old, new)
-              else:
-                  spec += f"\n{new}\n"
-
-          with open("buildozer.spec", "w", encoding="utf-8") as f:
-              f.write(spec)
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+                  maven { url "https://chaquo.com/maven" }
+              }
+          }
+          rootProject.name = "MoDarkTelethon"
+          include ':app'
           EOF
 
-          mkdir -p ~/.buildozer/android/platform/android-sdk
-          yes | buildozer android debug -- --help || true
-          SDKMANAGER=$(find ~/.buildozer/android/platform/android-sdk -name "sdkmanager" 2>/dev/null | head -n 1)
-          if [ -n "$SDKMANAGER" ]; then
-            yes | "$SDKMANAGER" --sdk_root="$HOME/.buildozer/android/platform/android-sdk" --licenses || true
-            yes | "$SDKMANAGER" --sdk_root="$HOME/.buildozer/android/platform/android-sdk" "platforms;android-33" "build-tools;33.0.2" || true
-          fi
+          cat <<'EOF' > build.gradle
+          plugins {
+              id 'com.android.application' version '8.2.2' apply false
+              id 'com.chaquo.python' version '15.0.1' apply false
+          }
+          EOF
 
-          buildozer android debug
+          cat <<'EOF' > app/build.gradle
+          plugins {
+              id 'com.android.application'
+              id 'com.chaquo.python'
+          }
 
-      - name: Upload APK artifact
+          android {
+              namespace 'org.modark.telethon'
+              compileSdk 34
+
+              defaultConfig {
+                  applicationId "org.modark.telethon"
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 1
+                  versionName "2.0"
+
+                  ndk {
+                      abiFilters "arm64-v8a", "armeabi-v7a", "x86_64"
+                  }
+
+                  python {
+                      version "3.11"
+                      pip {
+                          install "telethon"
+                          install "cryptography"
+                      }
+                  }
+              }
+
+              buildTypes {
+                  release {
+                      minifyEnabled false
+                  }
+                  debug {
+                      minifyEnabled false
+                  }
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+
+          dependencies {
+              implementation 'androidx.appcompat:appcompat:1.6.1'
+              implementation 'com.google.android.material:material:1.11.0'
+          }
+          EOF
+
+          cat <<'EOF' > app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+              <application
+                  android:name="com.chaquo.python.android.PyApplication"
+                  android:allowBackup="true"
+                  android:label="Mo.dark Telethon"
+                  android:supportsRtl="true"
+                  android:theme="@style/Theme.AppCompat.DayNight.DarkActionBar">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat <<'EOF' > app/src/main/res/layout/activity_main.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:padding="12dp">
+
+              <LinearLayout
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:orientation="vertical">
+
+                  <TextView
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:text="🕷️ محرك MO.DARK تيليثون v2.0"
+                      android:textSize="18sp"
+                      android:textStyle="bold"
+                      android:paddingBottom="8dp" />
+
+                  <EditText
+                      android:id="@+id/etApiId"
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:hint="معرف API (API ID)"
+                      android:inputType="number" />
+
+                  <EditText
+                      android:id="@+id/etApiHash"
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:hint="مفتاح API (API Hash)"
+                      android:inputType="text" />
+
+                  <EditText
+                      android:id="@+id/etPhone"
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:hint="رقم الهاتف (+964...)"
+                      android:inputType="phone" />
+
+                  <Button
+                      android:id="@+id/btnAddAccount"
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:text="إضافة / حفظ حساب" />
+
+                  <TextView
+                      android:id="@+id/tvAccountsInfo"
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:text="الحسابات المحفوظة: 0"
+                      android:paddingTop="4dp"
+                      android:paddingBottom="8dp" />
+
+                  <EditText
+                      android:id="@+id/etLinks"
+                      android:layout_width="match_parent"
+                      android:layout_height="120dp"
+                      android:gravity="top|start"
+                      android:hint="الصق روابط الرسائل (رابط في كل سطر)"
+                      android:inputType="textMultiLine" />
+
+                  <EditText
+                      android:id="@+id/etCount"
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:hint="عدد البلاغات لكل دفعة (1-10000)"
+                      android:inputType="number"
+                      android:text="1" />
+
+                  <Button
+                      android:id="@+id/btnSelectReason"
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:text="اختيار نوع المخالفة" />
+
+                  <TextView
+                      android:id="@+id/tvReason"
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:text="المخالفة: لم يتم التحديد"
+                      android:paddingTop="4dp"
+                      android:paddingBottom="8dp" />
+
+                  <LinearLayout
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:orientation="horizontal">
+
+                      <Button
+                          android:id="@+id/btnStart"
+                          android:layout_width="0dp"
+                          android:layout_height="wrap_content"
+                          android:layout_weight="1"
+                          android:text="بدء الإرسال المتزامن" />
+
+                      <Button
+                          android:id="@+id/btnStop"
+                          android:layout_width="0dp"
+                          android:layout_height="wrap_content"
+                          android:layout_weight="1"
+                          android:text="إيقاف (SS)" />
+                  </LinearLayout>
+
+                  <TextView
+                      android:id="@+id/tvStats"
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:text="الحالة: جاهز"
+                      android:textStyle="bold"
+                      android:paddingTop="8dp"
+                      android:paddingBottom="4dp" />
+
+                  <EditText
+                      android:id="@+id/etLog"
+                      android:layout_width="match_parent"
+                      android:layout_height="180dp"
+                      android:focusable="false"
+                      android:gravity="top|start"
+                      android:inputType="textMultiLine" />
+              </LinearLayout>
+          </ScrollView>
+          EOF
+
+          cat <<'EOF' > app/src/main/java/org/modark/telethon/MainActivity.java
+          package org.modark.telethon;
+
+          import android.app.AlertDialog;
+          import android.os.Bundle;
+          import android.widget.Button;
+          import android.widget.EditText;
+          import android.widget.TextView;
+          import androidx.appcompat.app.AppCompatActivity;
+          import com.chaquo.python.PyObject;
+          import com.chaquo.python.Python;
+          import com.chaquo.python.android.AndroidPlatform;
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
+
+          public class MainActivity extends AppCompatActivity {
+              private PyObject engine;
+              private final ExecutorService executor = Executors.newSingleThreadExecutor();
+              private EditText etApiId, etApiHash, etPhone, etLinks, etCount, etLog;
+              private TextView tvAccountsInfo, tvReason, tvStats;
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  setContentView(R.layout.activity_main);
+
+                  if (!Python.isStarted()) {
+                      Python.start(new AndroidPlatform(this));
+                  }
+                  Python py = Python.getInstance();
+                  engine = py.getModule("modark_engine");
+                  engine.callAttr("تهيئة_المسار", getFilesDir().getAbsolutePath());
+
+                  etApiId = findViewById(R.id.etApiId);
+                  etApiHash = findViewById(R.id.etApiHash);
+                  etPhone = findViewById(R.id.etPhone);
+                  etLinks = findViewById(R.id.etLinks);
+                  etCount = findViewById(R.id.etCount);
+                  etLog = findViewById(R.id.etLog);
+                  tvAccountsInfo = findViewById(R.id.tvAccountsInfo);
+                  tvReason = findViewById(R.id.tvReason);
+                  tvStats = findViewById(R.id.tvStats);
+
+                  Button btnAddAccount = findViewById(R.id.btnAddAccount);
+                  Button btnSelectReason = findViewById(R.id.btnSelectReason);
+                  Button btnStart = findViewById(R.id.btnStart);
+                  Button btnStop = findViewById(R.id.btnStop);
+
+                  تحديث_عدد_الحسابات();
+
+                  btnAddAccount.setOnClickListener(v -> {
+                      String idStr = etApiId.getText().toString().trim();
+                      String hashStr = etApiHash.getText().toString().trim();
+                      String phoneStr = etPhone.getText().toString().trim();
+                      if (idStr.isEmpty() || hashStr.isEmpty()) {
+                          إلحاق_سجل("أدخل API ID و API Hash بشكل صحيح.");
+                          return;
+                      }
+                      engine.callAttr("إضافة_حساب", Integer.parseInt(idStr), hashStr, phoneStr);
+                      etApiId.setText("");
+                      etApiHash.setText("");
+                      etPhone.setText("");
+                      تحديث_عدد_الحسابات();
+                      إلحاق_سجل("تم حفظ الحساب بنجاح.");
+                  });
+
+                  btnSelectReason.setOnClickListener(v -> فتح_اختيار_المخالفة(new ArrayList<>()));
+
+                  btnStart.setOnClickListener(v -> {
+                      String links = etLinks.getText().toString();
+                      String countStr = etCount.getText().toString().trim();
+                      int count = countStr.isEmpty() ? 1 : Integer.parseInt(countStr);
+                      executor.execute(() -> {
+                          try {
+                              engine.callAttr("تشغيل_البلاغات", links, count, this);
+                          } catch (Exception e) {
+                              إلحاق_سجل("خطأ أثناء التنفيذ: " + e.getMessage());
+                          }
+                      });
+                  });
+
+                  btnStop.setOnClickListener(v -> {
+                      engine.callAttr("إيقاف_فوري");
+                      إلحاق_سجل("تم إرسال أمر الإيقاف (SS).");
+                  });
+              }
+
+              private void تحديث_عدد_الحسابات() {
+                  int count = engine.callAttr("عدد_الحسابات").toInt();
+                  tvAccountsInfo.setText("الحسابات المحفوظة: " + count);
+              }
+
+              private void فتح_اختيار_المخالفة(List<String> path) {
+                  List<PyObject> optsObj = engine.callAttr("خيارات_المخالفة", path.toArray(new String[0])).asList();
+                  if (optsObj.isEmpty()) {
+                      boolean needsReason = engine.callAttr("يحتاج_سبب_نصي", path.toArray(new String[0])).toBoolean();
+                      engine.callAttr("تعيين_المسار", path.toArray(new String[0]), "");
+                      if (needsReason) {
+                          EditText input = new EditText(this);
+                          input.setHint("سبب أو نص البلاغ (اختياري)");
+                          new AlertDialog.Builder(this)
+                                  .setTitle("نص السبب")
+                                  .setView(input)
+                                  .setPositiveButton("تأكيد", (d, w) -> {
+                                      String reasonText = input.getText().toString().trim();
+                                      engine.callAttr("تعيين_المسار", path.toArray(new String[0]), reasonText);
+                                      tvReason.setText("المخالفة: " + String.join(" -> ", path));
+                                  })
+                                  .setNegativeButton("تخطي", (d, w) -> tvReason.setText("المخالفة: " + String.join(" -> ", path)))
+                                  .show();
+                      } else {
+                          tvReason.setText("المخالفة: " + String.join(" -> ", path));
+                      }
+                      return;
+                  }
+
+                  String[] labels = new String[optsObj.size()];
+                  for (int i = 0; i < optsObj.size(); i++) {
+                      labels[i] = optsObj.get(i).toString();
+                  }
+
+                  new AlertDialog.Builder(this)
+                          .setTitle(path.isEmpty() ? "اختر نوع المخالفة" : path.get(path.size() - 1))
+                          .setItems(labels, (dialog, which) -> {
+                              List<String> nextPath = new ArrayList<>(path);
+                              nextPath.add(labels[which]);
+                              فتح_اختيار_المخالفة(nextPath);
+                          })
+                          .show();
+              }
+
+              public String طلب_نص_من_المستخدم(String title, String hint) {
+                  final String[] result = new String[]{""};
+                  final Object lock = new Object();
+                  runOnUiThread(() -> {
+                      EditText input = new EditText(this);
+                      input.setHint(hint);
+                      new AlertDialog.Builder(this)
+                              .setTitle(title)
+                              .setView(input)
+                              .setCancelable(false)
+                              .setPositiveButton("تأكيد", (d, w) -> {
+                                  result[0] = input.getText().toString().trim();
+                                  synchronized (lock) {
+                                      lock.notify();
+                                  }
+                              })
+                              .show();
+                  });
+                  synchronized (lock) {
+                      try {
+                          lock.wait();
+                      } catch (InterruptedException ignored) {
+                      }
+                  }
+                  return result[0];
+              }
+
+              public int طلب_خيار_من_المستخدم(String title, String[] options) {
+                  final int[] chosenIndex = new int[]{0};
+                  final Object lock = new Object();
+                  runOnUiThread(() -> new AlertDialog.Builder(this)
+                          .setTitle(title)
+                          .setCancelable(false)
+                          .setItems(options, (d, which) -> {
+                              chosenIndex[0] = which;
+                              synchronized (lock) {
+                                  lock.notify();
+                              }
+                          })
+                          .show());
+                  synchronized (lock) {
+                      try {
+                          lock.wait();
+                      } catch (InterruptedException ignored) {
+                      }
+                  }
+                  return chosenIndex[0];
+              }
+
+              public void إلحاق_سجل(String msg) {
+                  runOnUiThread(() -> {
+                      String prev = etLog.getText().toString();
+                      etLog.setText((prev + "\n" + msg).trim());
+                  });
+              }
+
+              public void تحديث_الإحصائيات(String statsText) {
+                  runOnUiThread(() -> tvStats.setText("الحالة: " + statsText));
+              }
+
+              @Override
+              protected void onDestroy() {
+                  super.onDestroy();
+                  engine.callAttr("إيقاف_فوري");
+                  executor.shutdownNow();
+              }
+          }
+          EOF
+
+          cat <<'EOF' > app/src/main/python/modark_engine.py
+          # pip install -U telethon
+          # عدة حسابات عبر تدفق تسجيل الدخول الأصلي، إرسال متزامن، روابط رسائل متعددة، قائمة مخالفات عربية.
+
+          import asyncio
+          import difflib
+          import json
+          import os
+          import re
+          import threading
+
+          from telethon import TelegramClient, functions, types, errors
+          from telethon.sessions import StringSession
+
+          اخضر = "\033[92m"
+          احمر = "\033[91m"
+          سماوي = "\033[96m"
+          اصفر = "\033[93m"
+          ارجواني = "\033[95m"
+          عريض = "\033[1m"
+          اعادة = "\033[0m"
+
+          ملف_الحسابات = "tg_accounts.json"  # يخزن معرف API ومفتاح API ورقم الهاتف والجلسة لكل حساب
+          ملاحظة_افتراضية = "مخالفة لشروط استخدام تيليجرام"
+          اقصى_بلاغات = 10000   # لكل دفعة روابط؛ التكرار من نفس الحساب لا يضيف جديداً
+          فاصل_زمني = 5          # ثوانٍ بين البلاغات
+
+          قفل_الإدخال_والإخراج = asyncio.Lock()
+          حدث_الإيقاف = threading.Event()
+          _خيط_الإيقاف_بدأ = False
+
+          _المسار_المحدد = []
+          _نص_السبب_المحدد = ""
+          _الحسابات_المحملة = []
+
+
+          def _تنظيف(نص):
+              return re.sub(r"\x1b\[[0-9;]*m", "", str(نص))
+
+
+          def _سجل(نشاط, نص):
+              if نشاط is not None:
+                  نشاط.إلحاق_سجل(_تنظيف(نص))
+
+
+          def تهيئة_المسار(مجلد_البيانات):
+              global ملف_الحسابات, _الحسابات_المحملة
+              os.makedirs(مجلد_البيانات, exist_ok=True)
+              ملف_الحسابات = os.path.join(مجلد_البيانات, "tg_accounts.json")
+              _الحسابات_المحملة = تحميل_الحسابات_من_ملف()
+
+
+          def طباعة_الترحيب(نشاط=None):
+              نص = """
+          ╔══════════════════════════════════════════════════════════════╗
+          ║            🕷️  محرك MO.DARK تيليثون v2.0  🕷️              ║
+          ║       إرسال متزامن متعدد الحسابات • قائمة عربية كاملة      ║
+          ╚══════════════════════════════════════════════════════════════╝
+          • وضع الإرسال المتزامن لجميع الحسابات مفعّل.
+          • اضغط زر (SS) أثناء الإرسال لإيقافه فوراً.
+          """
+              _سجل(نشاط, نص)
+
+
+          def تشغيل_مراقب_الإيقاف():
+              global _خيط_الإيقاف_بدأ
+              if not _خيط_الإيقاف_بدأ:
+                  _خيط_الإيقاف_بدأ = True
+
+
+          def إيقاف_فوري():
+              حدث_الإيقاف.set()
+
+
+          def تطبيع_حساب(عنصر):
+              if not isinstance(عنصر, dict):
+                  return None
+              معرف = عنصر.get("معرف_api", عنصر.get("api_id"))
+              مفتاح = عنصر.get("مفتاح_api", عنصر.get("api_hash", ""))
+              هاتف = عنصر.get("هاتف", عنصر.get("phone", ""))
+              جلسة = عنصر.get("جلسة", عنصر.get("session", ""))
+              try:
+                  معرف_رقم = int(معرف) if معرف is not None and str(معرف).strip().isdigit() else None
+              except Exception:
+                  معرف_رقم = None
+              return {
+                  "معرف_api": معرف_رقم,
+                  "مفتاح_api": str(مفتاح or "").strip(),
+                  "هاتف": str(هاتف or "").strip(),
+                  "جلسة": str(جلسة or "").strip(),
+              }
+
+
+          # ---------- شجرة قائمة المخالفات العربية ----------
+          سبب = "reason"      # عقدة نهائية: تطلب سبباً أو نصاً اختيارياً
+          مباشر = "direct"    # عقدة نهائية: ترسل البلاغ مباشرة
+
+          اطفال = {
+              "إساءة جنسية للأطفال": سبب,
+              "اعتداء جنسي على الأطفال": سبب,
+          }
+
+          القائمة = {
+              "لم يعجبني": مباشر,
+              "إساءة للأطفال": اطفال,
+              "عنف": {
+                  "إهانات أو معلومات مضللة": سبب,
+                  "رسومات أو محتوى مشبوه": سبب,
+                  "عنف شديد، تشريح": سبب,
+                  "خطاب أو رموز كراهية": سبب,
+                  "دعوة للعنف": سبب,
+                  "جريمة منظمة": سبب,
+                  "إرهاب": سبب,
+                  "إساءة لحيوان": سبب,
+              },
+              "سلع وخدمات غير قانونية": {
+                  "أسلحة": سبب,
+                  "مخدرات": سبب,
+                  "وثائق مزيفة": سبب,
+                  "مال مزيف": سبب,
+                  "أدوات وبرامج اختراق": سبب,
+                  "بضائع مزيفة": سبب,
+                  "سلع وخدمات أخرى": سبب,
+              },
+              "محتوى للكبار غير قانوني": {
+                  "إساءة للأطفال": اطفال,
+                  "خدمات جنسية غير مصرّح بها": سبب,
+                  "إساءة لحيوان": سبب,
+                  "صور جنسية دون موافقة": سبب,
+                  "إباحية": سبب,
+                  "محتوى جنسي غير قانوني آخر": سبب,
+              },
+              "معلومات خاصة": {
+                  "صور خاصة": سبب,
+                  "رقم الهاتف": سبب,
+                  "العنوان": سبب,
+                  "وثائق أو بيانات مسروقة": سبب,
+                  "معلومات شخصية أخرى": سبب,
+              },
+              "نصب أو احتيال": {
+                  "انتحال شخصية": سبب,
+                  "مطالبات مالية خادعة أو غير واقعية": سبب,
+                  "برامج ضارة أو تصيّد": سبب,
+                  "بائع أو منتج أو خدمة احتيالية": سبب,
+              },
+              "حقوق النشر": سبب,
+              "إزعاج": {
+                  "إهانات أو معلومات مضللة": سبب,
+                  "ترويج لمحتوى غير قانوني": سبب,
+                  "الترويج لمحتوى آخر": سبب,
+              },
+              "أخرى": {
+                  "لم يعجبني": سبب,
+                  "معلومات مزيفة أو تشهير": سبب,
+                  "محتوى للكبار غير قانوني": سبب,
+                  "سلع وخدمات غير قانونية": سبب,
+                  "شيء آخر": مباشر,
+              },
+              "ليس مخالفاً، ولكن يجب إزالته": مباشر,
+          }
+
+
+          def _الوصول_للعقدة(المسار):
+              العقدة = القائمة
+              for خطوة in المسار:
+                  if isinstance(العقدة, dict) and خطوة in العقدة:
+                      العقدة = العقدة[خطوة]
+                  else:
+                      return None
+              return العقدة
+
+
+          def خيارات_المخالفة(المسار):
+              العقدة = _الوصول_للعقدة(list(المسار))
+              if isinstance(العقدة, dict):
+                  return list(العقدة.keys())
+              return []
+
+
+          def يحتاج_سبب_نصي(المسار):
+              return _الوصول_للعقدة(list(المسار)) == سبب
+
+
+          def تعيين_المسار(المسار, نص_السبب):
+              global _المسار_المحدد, _نص_السبب_المحدد
+              _المسار_المحدد = list(المسار)
+              _نص_السبب_المحدد = str(نص_السبب or "").strip()
+
+
+          نمط_خاص = re.compile(r"t\.me/c/(\d+)/(\d+)")
+          نمط_عام = re.compile(r"t\.me/([A-Za-z0-9_]{4,})/(\d+)")
+
+
+          def تحليل_الرابط(رابط):
+              مطابقة = نمط_خاص.search(رابط)
+              if مطابقة:
+                  return int("-100" + مطابقة.group(1)), int(مطابقة.group(2)), True
+              مطابقة = نمط_عام.search(رابط)
+              if مطابقة:
+                  return مطابقة.group(1), int(مطابقة.group(2)), False
+              return None
+
+
+          def تطبيع_النص(نص):
+              نص = re.sub(r"[\u064B-\u0652\u0640]", "", نص)
+              نص = re.sub("[أإآ]", "ا", نص)
+              نص = نص.replace("ة", "ه").replace("ى", "ي")
+              نص = re.sub(r"[^\w\s]", "", نص)
+              return " ".join(نص.split())
+
+
+          def مطابقة_الخيار(خيارات, تسمية):
+              الهدف = تطبيع_النص(تسمية)
+              الاسماء = {تطبيع_النص(خ.text): خ for خ in خيارات}
+              if الهدف in الاسماء:
+                  return الاسماء[الهدف]
+              الاقرب = difflib.get_close_matches(الهدف, list(الاسماء), n=1, cutoff=0.7)
+              return الاسماء[الاقرب[0]] if الاقرب else None
+
+
+          def حفظ_الحسابات_مباشر(الحسابات):
+              try:
+                  with open(ملف_الحسابات, "w", encoding="utf-8") as ملف:
+                      json.dump(الحسابات, ملف, ensure_ascii=False, indent=2)
+              except Exception:
+                  pass
+
+
+          async def حفظ_الحسابات(الحسابات):
+              async with قفل_الإدخال_والإخراج:
+                  حفظ_الحسابات_مباشر(الحسابات)
+
+
+          def تحميل_الحسابات_من_ملف():
+              الحسابات = []
+              if os.path.exists(ملف_الحسابات):
+                  try:
+                      with open(ملف_الحسابات, encoding="utf-8") as ملف:
+                          البيانات = json.load(ملف)
+                          if isinstance(البيانات, list):
+                              for عنصر in البيانات:
+                                  مطبّع = تطبيع_حساب(عنصر)
+                                  if مطبّع is not None:
+                                      الحسابات.append(مطبّع)
+                  except Exception:
+                      الحسابات = []
+              return الحسابات
+
+
+          def عدد_الحسابات():
+              return len(_الحسابات_المحملة)
+
+
+          def إضافة_حساب(معرف_api, مفتاح_api, هاتف=""):
+              _الحسابات_المحملة.append({
+                  "معرف_api": int(معرف_api),
+                  "مفتاح_api": str(مفتاح_api).strip(),
+                  "هاتف": str(هاتف).strip(),
+                  "جلسة": "",
+              })
+              حفظ_الحسابات_مباشر(_الحسابات_المحملة)
+
+
+          def قراءة_الروابط_من_نص(نص_الروابط, نشاط=None):
+              المجموعات = {}   # محادثة -> {"خاص": bool, "معرفات": [..]}
+              الإجمالي = 0
+              تم_التحذير_الخاص = False
+              for سطر_خام in نص_الروابط.splitlines():
+                  سطر = سطر_خام.strip()
+                  if not سطر:
+                      continue
+                  النتيجة = تحليل_الرابط(سطر)
+                  if not النتيجة:
+                      _سجل(نشاط, f"رابط غير صالح، تم تجاوزه: {سطر}")
+                      continue
+                  المحادثة, معرف_الرسالة, هل_هو_خاص = النتيجة
+                  if هل_هو_خاص and not تم_التحذير_الخاص:
+                      _سجل(نشاط, f"تحذير: تم إدخال رابط قناة أو مجموعة خاصة ({المحادثة}). تأكد من أن الحسابات عضو فيها.")
+                      تم_التحذير_الخاص = True
+                  مجموعة = المجموعات.setdefault(المحادثة, {"خاص": هل_هو_خاص, "معرفات": []})
+                  if معرف_الرسالة not in مجموعة["معرفات"]:
+                      مجموعة["معرفات"].append(معرف_الرسالة)
+                      الإجمالي += 1
+                      _سجل(نشاط, f"تم الحفظ ({الإجمالي}): {سطر}")
+                  else:
+                      _سجل(نشاط, f"الرابط موجود مسبقاً في القائمة: {سطر}")
+              return المجموعات
+
+
+          async def عرض_الحالة(الاحصائيات, نشاط=None):
+              async with قفل_الإدخال_والإخراج:
+                  الاجزاء = [
+                      f"[{اسم}] ناجح: {بيانات['ناجح']} | فاشل: {بيانات['فاشل']}"
+                      for اسم, بيانات in الاحصائيات.items()
+                  ]
+                  if نشاط is not None:
+                      نشاط.تحديث_الإحصائيات("  ||  ".join(الاجزاء))
+
+
+          async def تسجيل_الدخول(العميل, بيانات_الحساب, جميع_الحسابات, نشاط=None):
+              await العميل.connect()
+              if await العميل.is_user_authorized():
+                  _سجل(نشاط, "تم تسجيل الدخول مسبقاً (حساب محفوظ).")
+                  return True
+
+              الهاتف = بيانات_الحساب.get("هاتف")
+              if الهاتف:
+                  _سجل(نشاط, f"استخدام الرقم المحفوظ: {الهاتف}")
+              else:
+                  الهاتف = نشاط.طلب_نص_من_المستخدم("رقم الهاتف", "+964...").strip()
+              await العميل.send_code_request(الهاتف)
+
+              while True:
+                  الرمز = نشاط.طلب_نص_من_المستخدم(f"رمز التحقق ({الهاتف})", "أدخل الرمز").strip()
+                  try:
+                      await العميل.sign_in(الهاتف, الرمز)
+                      break
+                  except errors.PhoneCodeInvalidError:
+                      _سجل(نشاط, "رمز التحقق خاطئ، حاول مرة أخرى.")
+                  except errors.PhoneCodeExpiredError:
+                      _سجل(نشاط, "انتهت صلاحية الرمز، جاري إرسال رمز جديد.")
+                      await العميل.send_code_request(الهاتف)
+                  except errors.SessionPasswordNeededError:
+                      while True:
+                          كلمة_المرور = نشاط.طلب_نص_من_المستخدم("كلمة مرور التحقق بخطوتين", "كلمة المرور")
+                          try:
+                              await العميل.sign_in(password=كلمة_المرور)
+                              break
+                          except errors.PasswordHashInvalidError:
+                              _سجل(نشاط, "كلمة المرور خاطئة، حاول مرة أخرى.")
+                      break
+
+              بيانات_الحساب["هاتف"] = الهاتف
+              بيانات_الحساب["جلسة"] = العميل.session.save()
+              await حفظ_الحسابات(جميع_الحسابات)
+              _سجل(نشاط, "تم حفظ الحساب بنجاح.")
+              return True
+
+
+          async def ابلاغ_مرة_واحدة(العميل, الوجهة, المعرفات, المسار, نص_السبب, الذاكرة, السؤال, التسمية, نشاط=None):
+              خيار, ملاحظة, خطوة = b"", "", 0
+              for _ in range(8):
+                  if حدث_الإيقاف.is_set():
+                      return False
+                  الاستجابة = await العميل(functions.messages.ReportRequest(
+                      peer=الوجهة, id=المعرفات, option=خيار, message=ملاحظة
+                  ))
+                  if isinstance(الاستجابة, types.ReportResultReported):
+                      return True
+                  if isinstance(الاستجابة, types.ReportResultAddComment):
+                      خيار = الاستجابة.option
+                      ملاحظة = نص_السبب
+                      if not ملاحظة and not getattr(الاستجابة, "optional", False):
+                          ملاحظة = ملاحظة_افتراضية
+                  elif isinstance(الاستجابة, types.ReportResultChooseOption):
+                      مختار = None
+                      if خطوة < len(الذاكرة):
+                          مختار = next((خ for خ in الاستجابة.options if خ.text == الذاكرة[خطوة]), None)
+                      elif خطوة < len(المسار):
+                          مختار = مطابقة_الخيار(الاستجابة.options, المسار[خطوة])
+                      if مختار is None and السؤال and not حدث_الإيقاف.is_set() and نشاط is not None:
+                          async with قفل_الإدخال_والإخراج:
+                              خيارات_نص = [خ.text for خ in الاستجابة.options]
+                              فهرس_مختار = نشاط.طلب_خيار_من_المستخدم(f"[{التسمية}] {الاستجابة.title}", خيارات_نص)
+                          مختار = الاستجابة.options[فهرس_مختار]
+                      if مختار is None:
+                          return False
+                      if خطوة >= len(الذاكرة):
+                          الذاكرة.append(مختار.text)
+                      خيار = مختار.option
+                      خطوة += 1
+                  else:
+                      return False
+              return False
+
+
+          async def تنفيذ_بلاغات_الحساب(العميل, التسمية, المجموعات, المسار, نص_السبب, العدد, الاحصائيات, نشاط=None):
+              الاحصائيات[التسمية] = {"ناجح": 0, "فاشل": 0}
+              try:
+                  if any(م["خاص"] for م in المجموعات.values()):
+                      try:
+                          await العميل.get_dialogs()
+                      except Exception:
+                          pass
+
+                  for المحادثة, مجموعة in المجموعات.items():
+                      if حدث_الإيقاف.is_set():
+                          break
+                      if مجموعة.get("خاص"):
+                          async with قفل_الإدخال_والإخراج:
+                              _سجل(نشاط, f"[{التسمية}] تحذير: هذه الوجهة قناة أو مجموعة خاصة ({المحادثة}).")
+                      try:
+                          الوجهة = await العميل.get_input_entity(المحادثة)
+                      except Exception as خطأ:
+                          async with قفل_الإدخال_والإخراج:
+                              _سجل(نشاط, f"[{التسمية}] تعذر فتح {المحادثة}: {خطأ}")
+                          الاحصائيات[التسمية]["فاشل"] += العدد
+                          await عرض_الحالة(الاحصائيات, نشاط)
+                          continue
+
+                      الذاكرة = []
+                      for محاولة in range(العدد):
+                          if حدث_الإيقاف.is_set():
+                              break
+                          النتيجة = False
+                          while not حدث_الإيقاف.is_set():
+                              try:
+                                  النتيجة = await ابلاغ_مرة_واحدة(
+                                      العميل, الوجهة, مجموعة["معرفات"], المسار, نص_السبب, الذاكرة,
+                                      السؤال=(محاولة == 0), التسمية=التسمية, نشاط=نشاط
+                                  )
+                                  break
+                              except errors.FloodWaitError as خطأ_انتظار:
+                                  for _ in range(خطأ_انتظار.seconds + 1):
+                                      if حدث_الإيقاف.is_set():
+                                          break
+                                      await asyncio.sleep(1)
+                              except Exception:
+                                  النتيجة = False
+                                  break
+                          if حدث_الإيقاف.is_set():
+                              break
+                          if النتيجة:
+                              الاحصائيات[التسمية]["ناجح"] += 1
+                          else:
+                              الاحصائيات[التسمية]["فاشل"] += 1
+                          await عرض_الحالة(الاحصائيات, نشاط)
+                          for _ in range(int(فاصل_زمني * 10)):
+                              if حدث_الإيقاف.is_set():
+                                  break
+                              await asyncio.sleep(0.1)
+              finally:
+                  await العميل.disconnect()
+
+
+          async def _الرئيسي_المتزامن(الحسابات, نص_الروابط, المسار, نص_السبب, العدد, نشاط=None):
+              حدث_الإيقاف.clear()
+              تشغيل_مراقب_الإيقاف()
+              طباعة_الترحيب(نشاط)
+
+              الجلسات = []
+              for فهرس, بيانات_الحساب in enumerate(الحسابات, 1):
+                  _سجل(نشاط, f"=== مصادقة الحساب #{فهرس} ===")
+                  العميل = TelegramClient(
+                      StringSession(بيانات_الحساب.get("جلسة", "")),
+                      بيانات_الحساب["معرف_api"],
+                      بيانات_الحساب["مفتاح_api"],
+                      lang_code="ar",
+                      system_lang_code="ar",
+                  )
+                  try:
+                      نجح_الدخول = await تسجيل_الدخول(العميل, بيانات_الحساب, الحسابات, نشاط)
+                  except Exception as خطأ:
+                      _سجل(نشاط, f"فشل تسجيل الدخول للحساب #{فهرس}: {خطأ}")
+                      نجح_الدخول = False
+
+                  if نجح_الدخول:
+                      التسمية = بيانات_الحساب.get("هاتف") or f"حساب #{فهرس}"
+                      الجلسات.append((التسمية, العميل))
+                  else:
+                      await العميل.disconnect()
+
+              if not الجلسات:
+                  _سجل(نشاط, "لا توجد حسابات مصادق عليها متاحة.")
+                  return
+
+              المجموعات = قراءة_الروابط_من_نص(نص_الروابط, نشاط)
+              if not المجموعات:
+                  _سجل(نشاط, "لا توجد روابط صالحة للتنفيذ.")
+                  for _, العميل in الجلسات:
+                      await العميل.disconnect()
+                  return
+
+              العدد = max(1, min(int(العدد), اقصى_بلاغات))
+              _سجل(نشاط, "جاري بدء جميع الحسابات في الوقت نفسه... (اضغط SS للإيقاف)")
+
+              الاحصائيات = {}
+              المهام = [
+                  asyncio.create_task(
+                      تنفيذ_بلاغات_الحساب(العميل, التسمية, المجموعات, المسار, نص_السبب, العدد, الاحصائيات, نشاط)
+                  )
+                  for التسمية, العميل in الجلسات
+              ]
+              await asyncio.gather(*المهام)
+
+              اجمالي_الناجح = sum(بيانات["ناجح"] for بيانات in الاحصائيات.values())
+              اجمالي_الفاشل = sum(بيانات["فاشل"] for بيانات in الاحصائيات.values())
+              حالة_التوقف = " (تم الإيقاف بواسطة المستخدم)" if حدث_الإيقاف.is_set() else ""
+              _سجل(نشاط, f"================ الملخص{حالة_التوقف} ================")
+              _سجل(نشاط, f"ناجح: {اجمالي_الناجح}   فاشل: {اجمالي_الفاشل}")
+
+
+          def تشغيل_البلاغات(نص_الروابط, العدد, نشاط=None):
+              الحسابات_الصالحة = [
+                  حساب for حساب in _الحسابات_المحملة
+                  if حساب.get("معرف_api") and حساب.get("مفتاح_api")
+              ]
+              if not الحسابات_الصالحة:
+                  _سجل(نشاط, "لا توجد حسابات مهيأة.")
+                  return
+              asyncio.run(_الرئيسي_المتزامن(
+                  الحسابات_الصالحة,
+                  str(نص_الروابط or ""),
+                  list(_المسار_المحدد),
+                  _نص_السبب_المحدد,
+                  int(العدد),
+                  نشاط,
+              ))
+          EOF
+
+      - name: Build APK
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: modark-telethon-apk
-          path: bin/*.apk
-          if-no-files-found: error
+          name: Android-APK
+          path: app/build/outputs/apk/debug/*.apk

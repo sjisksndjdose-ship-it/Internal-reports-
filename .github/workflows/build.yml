@@ -46,8 +46,9 @@ jobs:
       - name: Build APK with Buildozer
         env:
           BUILDOUT_NO_WARN: "1"
+          ANDROID_ACCEPT_LICENSE: "yes"
         run: |
-          yes | buildozer android debug
+          buildozer android debug
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4

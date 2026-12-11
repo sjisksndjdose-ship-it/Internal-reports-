@@ -14,41 +14,26 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup JDK
+      - name: Setup JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK manually
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          api-level: 34
+          build-tools: 34.0.0
+
+      - name: Accept licenses
+        run: yes | sdkmanager --licenses || true
+
+      - name: Create project structure
         run: |
-          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          mkdir -p "$SDK_ROOT"
-          export ANDROID_HOME="$SDK_ROOT"
-          export ANDROID_SDK_ROOT="$SDK_ROOT"
-          echo "ANDROID_HOME=$SDK_ROOT" >> $GITHUB_ENV
-          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> $GITHUB_ENV
-
-          SDKMANAGER=$(find "$SDK_ROOT" -name "sdkmanager" 2>/dev/null | head -n 1 || true)
-          if [ -z "$SDKMANAGER" ]; then
-            mkdir -p "$SDK_ROOT/cmdline-tools/latest"
-            curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdtools.zip
-            unzip -q /tmp/cmdtools.zip -d /tmp/cmdtools_extracted
-            mv /tmp/cmdtools_extracted/cmdline-tools/* "$SDK_ROOT/cmdline-tools/latest/"
-            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-          fi
-
-          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
-          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
-
-      - name: Create minimal test Android project
-        run: |
-          rm -rf app gradlew gradlew.bat gradle settings.gradle build.gradle
-          gradle wrapper --gradle-version 8.5 --distribution-type bin
-          chmod +x gradlew
-
           mkdir -p app/src/main/java/org/example/testapp
           mkdir -p app/src/main/res/layout
+          mkdir -p app/src/main/res/values
 
           cat <<'EOF' > settings.gradle
           pluginManagement {
@@ -106,6 +91,7 @@ jobs:
 
           dependencies {
               implementation 'androidx.appcompat:appcompat:1.6.1'
+              implementation 'com.google.android.material:material:1.11.0'
           }
           EOF
 
@@ -114,7 +100,8 @@ jobs:
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <application
                   android:label="TestApp"
-                  android:theme="@style/Theme.AppCompat.DayNight.DarkActionBar">
+                  android:theme="@style/Theme.Material3.DayNight.NoActionBar"
+                  android:allowBackup="true">
                   <activity
                       android:name=".MainActivity"
                       android:exported="true">
@@ -127,19 +114,40 @@ jobs:
           </manifest>
           EOF
 
+          cat <<'EOF' > app/src/main/res/values/colors.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="purple_500">#FF6200EE</color>
+              <color name="purple_700">#FF3700B3</color>
+              <color name="teal_200">#FF03DAC6</color>
+              <color name="black">#FF000000</color>
+              <color name="white">#FFFFFFFF</color>
+          </resources>
+          EOF
+
+          cat <<'EOF' > app/src/main/res/values/themes.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="Theme.Material3.DayNight.NoActionBar" parent="Theme.Material3.DayNight.NoActionBar" />
+          </resources>
+          EOF
+
           cat <<'EOF' > app/src/main/res/layout/activity_main.xml
           <?xml version="1.0" encoding="utf-8"?>
           <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
               android:layout_width="match_parent"
               android:layout_height="match_parent"
               android:gravity="center"
-              android:orientation="vertical">
+              android:orientation="vertical"
+              android:background="@color/white">
 
               <TextView
                   android:layout_width="wrap_content"
                   android:layout_height="wrap_content"
-                  android:text="Build Test Success"
-                  android:textSize="20sp" />
+                  android:text="Build Success"
+                  android:textSize="24sp"
+                  android:textColor="@color/black"
+                  android:textStyle="bold" />
           </LinearLayout>
           EOF
 
@@ -158,13 +166,20 @@ jobs:
           }
           EOF
 
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: 8.5
+
       - name: Build APK
         run: |
+          gradle wrapper --gradle-version 8.5
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Android-APK
           path: app/build/outputs/apk/debug/*.apk
+          retention-days: 7

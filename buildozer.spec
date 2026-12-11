@@ -39,6 +39,9 @@ android.minapi = 21
 # (int) Android NDK version to use
 android.ndk = 25b
 
+# (str) Android build-tools version to use
+android.build_tools = 33.0.2
+
 # (bool) Accept SDK license automatically
 android.accept_sdk_license = True
 

@@ -4,6 +4,7 @@ package.name = tgbotcontrol
 package.domain = org.example
 source.dir = .
 source.include_exts = py,png,jpg,kv,atlas,json,mp4,mov
+version = 1.0.0
 requirements = python3,kivy,requests,urllib3,certifi,charset-normalizer,idna,telethon,pyaes,rsa
 orientation = portrait
 fullscreen = 0

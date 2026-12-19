@@ -1,5 +1,4 @@
 import os
-import json
 import threading
 from kivy.app import App
 from kivy.clock import Clock
@@ -20,7 +19,7 @@ Window.clearcolor = get_color_from_hex("#0F172A")
 
 
 def styled_btn(text, bg="#2563EB", height=96):
-    btn = Button(
+    return Button(
         text=text,
         size_hint_y=None,
         height=height,
@@ -29,12 +28,12 @@ def styled_btn(text, bg="#2563EB", height=96):
         color=(1, 1, 1, 1),
         bold=True,
     )
-    return btn
 
 
 def show_toast(title, msg):
     box = BoxLayout(orientation="vertical", padding=16, spacing=12)
-    lbl = Label(text=msg, text_size=(520, None), halign="center", valign="middle")
+    lbl = Label(text=msg, halign="center", valign="middle")
+    lbl.bind(size=lambda inst, val: setattr(inst, "text_size", (inst.width, None)))
     btn = styled_btn("حسناً", "#16A34A", 84)
     box.add_widget(lbl)
     box.add_widget(btn)
@@ -48,11 +47,15 @@ class BaseScreen(Screen):
         bar = BoxLayout(size_hint_y=None, height=96, spacing=10)
         btn_back = styled_btn("رجوع", "#334155", 96)
         btn_back.size_hint_x = 0.28
-        btn_back.bind(on_press=lambda *_: setattr(self.manager, "current", back_to))
+        btn_back.bind(on_press=lambda *_: self._go_back(back_to))
         lbl = Label(text=title, bold=True, font_size="20sp")
         bar.add_widget(btn_back)
         bar.add_widget(lbl)
         return bar
+
+    def _go_back(self, back_to):
+        self.manager.transition = SlideTransition(direction="right")
+        self.manager.current = back_to
 
 
 class HomeScreen(Screen):
@@ -71,8 +74,10 @@ class HomeScreen(Screen):
             text="الحالة: جاهز",
             color=get_color_from_hex("#38BDF8"),
             size_hint_y=None,
-            height=50,
+            height=72,
+            halign="center",
         )
+        self.lbl_status.bind(size=lambda inst, val: setattr(inst, "text_size", (inst.width, None)))
         root.add_widget(self.lbl_title)
         root.add_widget(self.lbl_status)
 
@@ -113,8 +118,10 @@ class HomeScreen(Screen):
         accs = len(bot_core.تحميل_حسابات_المستخدم(app.user_id))
         links = sum(len(v["معرفات"]) for v in st["المجموعات"].values())
         reason = " > ".join(st["مسار_المخالفة"]) or "غير محدد"
+        running_txt = "يعمل" if st.get("جاري_الإرسال") else "جاهز"
         self.lbl_status.text = (
-            f"حسابات: {accs} | روابط: {links} | عدد: {st['عدد_البلاغات']} | تأخير: {st['سليب']}s\n"
+            f"الحالة: {running_txt} | حسابات: {accs} | روابط: {links} | "
+            f"عدد: {st['عدد_البلاغات']} | تأخير: {st['سليب']}s\n"
             f"المخالفة: {reason}"
         )
 
@@ -147,10 +154,12 @@ class LinksScreen(BaseScreen):
         app = App.get_running_app()
         st = bot_core.get_state(app.user_id)
         added = 0
+        invalid = 0
         with bot_core.قفل_حالة:
             for line in [s.strip() for s in self.input_links.text.splitlines() if s.strip()]:
-                parsed = bot_core.تحليل_رابط_انضمام if False else bot_core.تحليل_الرابط(line)
+                parsed = bot_core.تحليل_الرابط(line)
                 if not parsed:
+                    invalid += 1
                     continue
                 chat, mid, priv = parsed
                 grp = st["المجموعات"].setdefault(chat, {"خاص": priv, "معرفات": []})
@@ -159,7 +168,8 @@ class LinksScreen(BaseScreen):
                     added += 1
             bot_core.حفظ_إعدادات(app.user_id, st)
         self.input_links.text = ""
-        show_toast("تم الحفظ", f"تم حفظ {added} رابط.")
+        msg = f"تم حفظ {added} رابط." + (f"\nتم تجاهل {invalid} سطر غير صالح." if invalid else "")
+        show_toast("تم الحفظ", msg)
 
     def clear_links(self, *_):
         app = App.get_running_app()
@@ -186,7 +196,7 @@ class ViolationScreen(BaseScreen):
     def rebuild(self):
         app = App.get_running_app()
         st = bot_core.get_state(app.user_id)
-        path = st["مسار_المخالفة"]
+        path = list(st["مسار_المخالفة"])
 
         node = bot_core.القائمة
         for step in path:
@@ -199,9 +209,11 @@ class ViolationScreen(BaseScreen):
         lbl = Label(
             text="المسار الحالي: " + (" > ".join(path) if path else "الرئيسية"),
             size_hint_y=None,
-            height=48,
+            height=56,
             color=get_color_from_hex("#93C5FD"),
+            halign="center",
         )
+        lbl.bind(size=lambda inst, val: setattr(inst, "text_size", (inst.width, None)))
         self.root_box.add_widget(lbl)
 
         self.list_box.clear_widgets()
@@ -212,7 +224,7 @@ class ViolationScreen(BaseScreen):
                 self.list_box.add_widget(b)
         else:
             btn_confirm = styled_btn("تأكيد وحفظ المخالفة", "#16A34A", 96)
-            btn_confirm.bind(on_press=lambda *_: setattr(self.manager, "current", "home"))
+            btn_confirm.bind(on_press=lambda *_: self._go_back("home"))
             self.list_box.add_widget(btn_confirm)
 
         row = BoxLayout(size_hint_y=None, height=88, spacing=10)
@@ -285,7 +297,8 @@ class TemplatesScreen(BaseScreen):
         self.list_box.clear_widgets()
         for idx, text in enumerate(st["الكليشات"]):
             row = BoxLayout(size_hint_y=None, height=84, spacing=8)
-            lbl = Label(text=f"{idx+1}. {text[:45]}", halign="right")
+            lbl = Label(text=f"{idx + 1}. {text[:45]}", halign="right")
+            lbl.bind(size=lambda inst, val: setattr(inst, "text_size", (inst.width, None)))
             btn_del = styled_btn("حذف", "#DC2626", 84)
             btn_del.size_hint_x = 0.25
             btn_del.bind(on_press=lambda _, i=idx: self.del_tpl(i))
@@ -325,8 +338,21 @@ class SettingsScreen(BaseScreen):
         root = BoxLayout(orientation="vertical", padding=16, spacing=12)
         root.add_widget(self.header("العدد والتأخير"))
 
-        self.inp_count = TextInput(hint_text="عدد البلاغات (مثال: 50)", input_filter="int", size_hint_y=None, height=88)
-        self.inp_sleep = TextInput(hint_text="التأخير بالثواني (مثال: 5 أو 0.5)", size_hint_y=None, height=88)
+        self.inp_count = TextInput(
+            hint_text="عدد البلاغات (مثال: 50)",
+            input_filter="int",
+            size_hint_y=None,
+            height=88,
+            background_color=get_color_from_hex("#1E293B"),
+            foreground_color=(1, 1, 1, 1),
+        )
+        self.inp_sleep = TextInput(
+            hint_text="التأخير بالثواني (مثال: 5 أو 0.5)",
+            size_hint_y=None,
+            height=88,
+            background_color=get_color_from_hex("#1E293B"),
+            foreground_color=(1, 1, 1, 1),
+        )
         btn_save = styled_btn("حفظ الإعدادات", "#16A34A", 96)
         btn_save.bind(on_press=self.save_cfg)
 
@@ -361,7 +387,8 @@ class AccountsScreen(BaseScreen):
         super().__init__(name="accounts", **kwargs)
         root = BoxLayout(orientation="vertical", padding=16, spacing=10)
         root.add_widget(self.header("إدارة الحسابات"))
-        self.lbl_accs = Label(text="جاري التحميل...", size_hint_y=0.7)
+        self.lbl_accs = Label(text="جاري التحميل...", size_hint_y=0.75, halign="center")
+        self.lbl_accs.bind(size=lambda inst, val: setattr(inst, "text_size", (inst.width, None)))
         root.add_widget(self.lbl_accs)
         self.add_widget(root)
 
@@ -370,7 +397,7 @@ class AccountsScreen(BaseScreen):
         if not accs:
             self.lbl_accs.text = "لا توجد حسابات محفوظة في tg_accounts.json"
         else:
-            self.lbl_accs.text = "\n".join(f"{i+1}. {a.get('هاتف', 'حساب')}" for i, a in enumerate(accs))
+            self.lbl_accs.text = "\n".join(f"{i + 1}. {a.get('هاتف', 'حساب')}" for i, a in enumerate(accs))
 
 
 class InfoScreen(BaseScreen):
@@ -378,14 +405,17 @@ class InfoScreen(BaseScreen):
         super().__init__(name="info", **kwargs)
         root = BoxLayout(orientation="vertical", padding=16, spacing=10)
         root.add_widget(self.header("المعلومات"))
-        self.lbl_info = Label(text="", text_size=(540, None))
+        self.lbl_info = Label(text="", halign="center")
+        self.lbl_info.bind(size=lambda inst, val: setattr(inst, "text_size", (inst.width, None)))
         root.add_widget(self.lbl_info)
         self.add_widget(root)
 
     def on_pre_enter(self, *args):
         st = bot_core.get_state(App.get_running_app().user_id)
+        links_count = sum(len(v["معرفات"]) for v in st["المجموعات"].values())
         self.lbl_info.text = (
             f"المجموعات: {len(st['المجموعات'])}\n"
+            f"الروابط: {links_count}\n"
             f"المخالفة: {' > '.join(st['مسار_المخالفة']) or 'غير محدد'}\n"
             f"الكليشات: {len(st['الكليشات'])}\n"
             f"العدد: {st['عدد_البلاغات']} | التأخير: {st['سليب']}s\n"
@@ -439,17 +469,28 @@ class BotApp(App):
             st["إيقاف"] = False
             st["الخطوة"] = "RUNNING"
             accs_snap = [dict(h) for h in accs]
-            groups_snap = {k: {"خاص": v["خاص"], "معرفات": list(v["معرفات"])} for k, v in st["المجموعات"].items()}
+            groups_snap = {
+                k: {"خاص": v["خاص"], "معرفات": list(v["معرفات"])}
+                for k, v in st["المجموعات"].items()
+            }
             path_snap = list(st["مسار_المخالفة"])
             reason_snap = st["نص_السبب"]
             count_snap = int(st["عدد_البلاغات"])
 
-        threading.Thread(
-            target=bot_core._تنفيذ_بلاغات,
-            args=(self.user_id, accs_snap, groups_snap, path_snap, reason_snap, count_snap),
-            daemon=True,
-        ).start()
+        def _worker():
+            try:
+                bot_core._تنفيذ_بلاغات(
+                    self.user_id, accs_snap, groups_snap, path_snap, reason_snap, count_snap
+                )
+            finally:
+                Clock.schedule_once(lambda dt: self._refresh_home(), 0)
+
+        threading.Thread(target=_worker, daemon=True).start()
         show_toast("بدأ الإرسال", "تم بدء البلاغات في الخلفية.")
+
+    def _refresh_home(self):
+        if self.root and self.root.has_screen("home"):
+            self.root.get_screen("home").on_pre_enter()
 
     def stop_all(self):
         st = bot_core.get_state(self.user_id)

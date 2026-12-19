@@ -35,7 +35,7 @@ jobs:
           path: |
             ~/.buildozer
             ~/.gradle
-          key: buildozer-apk-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-apk-v3-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
 
       - name: Build Debug APK
         env:
